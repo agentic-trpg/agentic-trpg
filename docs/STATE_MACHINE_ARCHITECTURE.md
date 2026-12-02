@@ -392,9 +392,9 @@ MVP 向 Host 提供该 NPC 完整授权 Profile、Episodic Memory、Belief Histo
 
 SM 持久 Task 关联 evaluation_id、Session/NPC、Evaluation Mode、授权范围、NPCStateVersion、Observation / observation_work_id、玩家输入、EvaluationStatus、最多一份最终 Result / 指纹、Meta 提交与必要输出交接。候选状态 authorized / running / failed / completed / cancelled 的具体编码待评审；仅有效/运行任务可选新 Result，调用者不能自行恢复失败/取消任务资格。
 
-Evaluation ID 是 Meta 幂等键而非认证凭证；提交接口只有 evaluation_id + NPCEvaluationResult，SM 从 Task 恢复可信关联，运行环境提供调用身份。首次合法 Result 在**同一 SQLite 事务**重验任务有效性/认知版本、选定结果、整批提交 Meta、记录可靠输出交接和 completed。相同 Result 重试返回原 EvaluationReceipt，已选定后不同 Result 拒绝；选定前非法输出允许当前有效任务有界修正。
+Evaluation ID 是 Meta 幂等键而非认证凭证；提交接口只有 evaluation_id + NPCEvaluationResult，SM 从 Task 恢复可信关联，运行环境提供调用身份。首次合法 Result 在**同一 SQLite 事务**重验任务有效性/认知版本、选定结果、整批提交 Meta、记录可靠输出交接和 completed。相同 Result 重试返回原认知评估回执（`EvaluationReceipt`），已选定后不同 Result 拒绝；选定前非法输出允许当前有效任务有界修正。
 
-两模式统一七字段 NPCEvaluationResult：dialogue、memory_updates、belief_updates、relationship_updates、goal_updates、plan_updates、action_intents，均可为空。EVA 是认知与决策评估；Action Execution 独立使用稳定 command_id / Typed Command / Command Receipt，不以 Evaluation ID 替代行动幂等。
+两模式统一七字段 NPCEvaluationResult：dialogue、memory_updates、belief_updates、relationship_updates、goal_updates、plan_updates、action_intents，均可为空。EVA 是认知与决策评估；Action Execution 独立使用稳定的命令编号（`command_id`）、类型化命令和命令回执，不以 Evaluation ID 替代行动幂等。
 
 Host 管 invocation_id / context_id，一 EVA 可多 Invocation，一 Interactive Context 可多 EVA，非提交必填。SM 保留当前 interactive / inactive 状态，不需要模式代次计数器；切换原子撤销旧有效 EVA、移交未完成 Work 并创建新 EVA，不等待旧失败反馈，迟到旧结果拒绝。
 
@@ -651,43 +651,44 @@ Interactive → Inactive 同样原子撤销旧有效任务、保留认知与未�
 
 ### 7.1 启动 Encounter
 
-**统一开战与遭遇配置 [DECIDED]（2026-11-25）。** 受信发起方在开战前选定模式，通过同一 SM 命令提交参战名单、已确定的出手顺序及对应配置。本场沿用开战时采用的配置。同场景的旁观者保留原位置和探索身份。
+**统一开战与遭遇配置 [DECIDED]（2026-11-25）。** 受信发起方在开战前选定模式，通过同一 SM 命令提交参战关系（Encounter Membership，`participant_ids`）、已确定的先攻顺序及对应配置。本场沿用开战时采用的配置。同场景的旁观者保留原位置和探索身份。
 
 | 模式 | 开战输入及区域 |
 | --- | --- |
-| 固定防守 | 提供开战位置或主持人指定的完整区域。以开战位置为中心生成默认区域并裁切到当前 Scene，或使用主持人提供并经校验的区域。区域须覆盖所有参战者。 |
-| 距离追击 | 提供正数撤离距离。参战者在当前支持的 Scene 内按战斗规则移动，无固定遭遇围栏。候选 `StartCombat.withdrawal_distance_ft` 以英尺表达该门槛。 |
+| 固定防守 | 提供开战位置或主持人指定的完整遭遇区域（`EncounterRegion`）。以开战位置为中心生成默认区域并裁切到当前 Scene，或使用主持人提供并经校验的区域。区域须覆盖所有参战者。 |
+| 距离追击 | 提供正数距离撤离门槛（`DistanceWithdrawal`）。参战者在当前支持的 Scene 内按战斗规则移动，无固定遭遇围栏。候选 `StartCombat.withdrawal_distance_ft` 以英尺表达该门槛。 |
 
-1. Handler 核验发起方权限、当前会话阶段、所选配置、名单和顺序，从 Character、World、Effects 等事实所有者读取参战者的实际机械事实。基础入口按所给配置执行。一个 Session 同时仅有一场活跃遭遇。可选 Package EncounterDefinition 是发起方的资料来源，进入 Scene 不创建战斗或重置已有角色。
+1. Handler 核验发起方权限、当前会话阶段、所选配置、名单和顺序，从 Character、World、Effects 等事实所有者读取参战者的实际机械事实。基础入口按所给配置执行。一个 Session 同时仅有一场活跃战斗遭遇（Combat Encounter，以 `combat_id` 关联）。可选 Package EncounterDefinition 是发起方的资料来源，进入 Scene 不创建战斗或重置已有角色。
 2. 需要规则计算时，SM 按 [MC §4.2a](MODULE_CONTRACTS.md#42a-按规则声明补齐求值事实) 组织类型化求值。统一入口可以接受可信主持人已确定的顺序。后续由触发系统识别名单和适用的开战事实，根据编写的触发配置选定模式并支持主持人覆盖，通过绑定 RE 处理先攻、突袭，再复用同一开战入口。[RUO-77](https://linear.app/agentictrpg/issue/RUO-77)。
-3. Handler 和事实所有者在同一短事务重验并提交遭遇、参战关系、流程、时间模式、适用的 RNG、正式事件与 Receipt／Outbox，保留合法战前安全点。失败时不建立部分遭遇或推进权威 RNG。重试按 `(session_id, command_id)` 读取原回执。
+3. Handler 和事实所有者在同一短事务重验并提交遭遇、参战关系、流程、时间模式、适用的 RNG、正式事件与命令回执／可靠发件箱，保留合法战前安全点。失败时不建立部分遭遇或推进权威 RNG。已提交的开战命令按 `(session_id, command_id)` 重放原命令回执。
 
 基础公开路径的交付见 [RUO-78](https://linear.app/agentictrpg/issue/RUO-78)。默认区域的精确几何参数、规则触发的机械初始化输入及候选 `combat.create` Delta 映射仍 [OPEN]。此前已验收的受限 Package 遭遇路径见 MC §1.3。
 
 ### 7.2 战斗期间
 
-CombatPolicy 使用授权机械可知视图与已提交 Meta 的受限、带来源版本参数，不读完整私有 Meta／玩家秘密。当前 Turn Reaction 不等待本 Turn EVA；认知合法提交后影响后续决策，不追溯改反应。友善 NPC 受攻击经聚合 OB → Gate／EVA → 关系／目标提交 → 参数生效，不并行自动设敌对。获准关键任务必须影响紧接下一 Turn 时保存等待边界、释放事务；失败走明确恢复，不强制敌对或假装完成。
+CombatPolicy 使用授权机械可知视图与已提交 Meta 的受限、带来源版本参数，不读完整私有 Meta／玩家秘密。当前个人回合内的反应无需等待该回合的 EVA。认知合法提交后影响后续决策，不追溯改反应。友善 NPC 受攻击经聚合 OB → Gate／EVA → 关系／目标提交 → 参数生效，不并行自动设敌对。获准关键任务必须影响紧接下一个人回合时保存等待边界、释放事务；失败走明确恢复，不强制敌对或假装完成。
 
-- 外部 PC/Agent 提议沿现有命令边界分派给 Handler；Handler 根据已提交流程等待玩家或调用非 LLM Combat Policy。内部自动推进可直接用受控类型接口和共享事务，不把每步伪装成外部 Agent。控制权、目标可知范围、版本/前提仍重验，NPC Agent 保留宏观策略与后续认知。
-- **敌方回合的首个公开切片。** 授权宿主可针对固定的遭遇和 Turn 调用 `run_enemy_turn`。当前实现从已提交的 NPC Goal 取得受支持的进攻或留守选择，在可见事实下提出有界移动、攻击和显式 Pass。每步调用现有 `combat.intent`，按当前授权、绑定规则和回执处理。首批范围为一个 PC 和一个敌人。模型自主发起与更多数据块的行动覆盖分别验收。[RUO-84](https://linear.app/agentictrpg/issue/RUO-84)。
-- **移动反应的首个公开切片。** 在 NPC 的 Turn 内，当前 PC 控制者可用 `combat.opportunity` 为该 NPC 的走位声明使用或放弃自身的借机攻击。声明只在本 Turn 内有效。随后 NPC 提交普通步行，绑定 RE 判断是否实际离开可触发的攻击范围，按规则结算反应并给出实际走过的路段。SM 在同一命令事务内采用实际位移、伤害、反应预算、RNG、事件和回执。Dash、Dodge、Disengage 沿同一主动命令入口。首批采用公开的预先选择，固定战区撤离尚沿已有反应准入限制。[RUO-85](https://linear.app/agentictrpg/issue/RUO-85)。
+- 外部 PC/Agent 提议沿现有命令边界分派给 Handler；Handler 根据已提交流程在行动窗口（Action Window）等待玩家或调用非 LLM Combat Policy。内部自动推进可直接用受控类型接口和共享事务，不把每步伪装成外部 Agent。控制权、目标可知范围、版本/前提仍重验，NPC Agent 保留宏观策略与后续认知。
+- **敌方回合的首个公开切片。** 获授权的调用方可针对固定的战斗遭遇和个人回合 调用 `run_enemy_turn`。当前实现从已提交的 NPC Goal 取得受支持的进攻或留守选择，在可见事实下提出有界移动、攻击和显式 Pass。每步调用现有 `combat.intent`，按当前授权、绑定规则和回执处理。首批范围为一个 PC 和一个敌人。模型自主发起与更多数据块的行动覆盖分别验收。[RUO-84](https://linear.app/agentictrpg/issue/RUO-84)。
+- 护盾术反应的触发条件和同进程边界见 [MC §8.1](MODULE_CONTRACTS.md#护盾术反应的同进程响应)。
+- **移动反应的首个公开切片。** 在 NPC 的个人回合内，当前 PC 控制者可用 `combat.opportunity` 为该 NPC 的走位声明使用或放弃自身的借机攻击。声明只在该个人回合内有效。随后 NPC 提交普通步行，绑定 RE 判断是否实际离开可触发的攻击范围，按规则结算反应并给出实际走过的路段。SM 在同一命令事务内采用实际位移、伤害、反应预算、RNG、事件和回执。Dash、Dodge、Disengage 沿同一主动命令入口。首批采用公开的预先选择，固定战区撤离尚沿已有反应准入限制。[RUO-85](https://linear.app/agentictrpg/issue/RUO-85)。
 - Handler 持久管理遭遇、参战关系、当前回合/等待决定、已提交行动关联及继续推进所需信息；角色 HP/位置/背包和效果读取负责领域，不另建可独立写的副本。RE 无隐藏跨请求权威；其调用内候选状态和临时缓冲允许存在。
-- 绑定 RE 判定当前 Turn 的主动行动资格、预算和合法 Reaction。普通主动动作完成后保留当前 Turn，各项预算按绑定规则分别结算。即使主动行动预算用尽，可行动角色仍通过显式 Pass 结束 Turn。遭遇已满足机械终结条件时允许直接进入关闭流程。RE 根据出手队列和当前机械事实计算下一位或换轮，并刷新规则预算。SM 采用结果并协调一次 Round 边界和共享时钟推进。自动推进须有界，无进展时退出。调度预算与 Continuation Schema 仍 [OPEN]。[RUO-80](https://linear.app/agentictrpg/issue/RUO-80) · [RUO-83](https://linear.app/agentictrpg/issue/RUO-83)。
-- 每个 Turn 包含开始、回合中和结束三个阶段。回合开始时固定死亡豁免的资格，开始效果结算后判定能否主动行动。适用的回合末效果在交棒前结算，无法行动时的自动交棒也经过结束阶段。阶段与世界时钟的具体边界见 [MC C13](MODULE_CONTRACTS.md#c13-世界时间与调度)。
-- 开战后全 Session 同步进入回合制。场外角色按同一 Round 执行探索行动，不占战斗先攻位置。战斗结束后全员恢复实时探索。时间调度契约、当前实现与多人边界见 [MC C13](MODULE_CONTRACTS.md#c13-世界时间与调度)。
-- NPC Agent 可自行决定是否提出主动撤离，与 PC 复用相同的命令和准入。SM 核验控制权、出手回合以及 §7.3 的区域、移动或距离事实。普通怪物的 CombatPolicy 默认继续战斗，可在所选模式允许的范围内移动和追击。当前候选覆盖受信宿主按控制权限为 NPC 提交撤离。NPC Agent 输出的可靠交接与指定怪物主动撤离的策略验收由 [RUO-82](https://linear.app/agentictrpg/issue/RUO-82) 跟踪。
+- 绑定 RE 判定当前个人回合的主动行动资格、预算和合法反应。普通主动动作完成后保留当前个人回合，各项预算按绑定规则分别结算。即使主动行动预算用尽，可行动角色仍通过显式 Pass 结束个人回合。遭遇已满足机械终结条件时允许直接进入关闭流程。RE 根据先攻队列和当前机械事实计算下一位或换轮，并刷新规则预算。SM 采用结果并协调关闭战斗轮和共享世界时钟推进。自动推进须有界，无进展时退出。调度预算与 Continuation Schema 仍 [OPEN]。[RUO-80](https://linear.app/agentictrpg/issue/RUO-80) · [RUO-83](https://linear.app/agentictrpg/issue/RUO-83)。
+- 每个个人回合（Turn）包含回合开始（Turn Start）、回合中和回合结束（Turn End）三个阶段。回合开始时固定死亡豁免的资格，开始效果结算后判定能否主动行动。回合结束时结算适用的效果，再交棒。无法行动时的自动交棒也经过回合结束。阶段与世界时钟的具体边界见 [MC C13](MODULE_CONTRACTS.md#c13-世界时间与调度)。
+- 开战后全 Session 同步进入回合制。场外角色按同一战斗轮执行探索行动，不占战斗先攻位置。战斗结束后全员恢复实时探索。时间调度契约、当前实现与多人边界见 [MC C13](MODULE_CONTRACTS.md#c13-世界时间与调度)。
+- NPC Agent 可自行决定是否提出主动撤离，与 PC 复用相同的命令和准入。SM 核验控制权、当前个人回合以及 §7.3 的区域、移动或距离事实。普通怪物的 CombatPolicy 默认继续战斗，可在所选模式允许的范围内移动和追击。当前候选覆盖受信宿主按控制权限为 NPC 提交撤离。NPC Agent 输出的可靠交接与指定怪物主动撤离的策略验收由 [RUO-82](https://linear.app/agentictrpg/issue/RUO-82) 跟踪。
 - 战斗中打开门、拾取物品、喝药、触发机关等，若世界/机械效果能够在同一命令提交前完整求值，则同事务提交完整副作用，Engine 不提前扣费；已提交事件才触发的后续机械效果使用可靠、幂等的独立命令，不声称跨已提交事务原子（§5.5）。
-- 机械审计保留以便追溯／重放；战斗来源在 Turn／Round 关闭后聚合，按 Episode 级范围／接收能力过滤，不逐机械 Event 取证／投影。Narrator 只叙述玩家获准事实；审计全集或未提交结果不自动进入 NPC Context。
+- 机械审计保留以便追溯／重放；战斗来源在个人回合或战斗轮关闭后聚合，按 Episode 级范围／接收能力过滤，不逐机械 Event 取证／投影。Narrator 只叙述玩家获准事实；审计全集或未提交结果不自动进入 NPC Context。
 - 即时动作、Reaction、自动效果和战斗触发不依赖 Planner / JEV LLM / Cognition Gate / EVA。需要机械察觉时用可信确定性/RE 判定，未知不是已察觉；一次求值尽量连续结算，真实中途选择按 §5.4 的目标暂停。具体 Continuation ABI 仍 OPEN，不将复杂路径描述为现有支持。
 
 ### 7.3 战斗结束
 
 - RE 计算适用机械结束条件与 Delta/Rewards；Handler 组织负责领域共同提交状态/任务/战利品/事件/Receipt 并结束流程、切换 Session phase。不存在从第二份 HP/位置/背包回写世界的阶段。
-- **额外终结条件 [DECIDED]。** 受信发起方可在统一开战时选择一个已注册的额外条件，提交后固定到本场。现有 `combat.close` 检查点先用绑定 RE 判断机械胜负。如果本场仍在继续，SM 可在同一固定遭遇状态上调用受信条件提供方，并把成立的条件作为类型化事实交给 RE。满足时采用现有的强制结束结果，记录条件身份及对应回执，额外条件本身不产生击杀或经验奖励。具体剧情条件与触发系统如何选择由后续工单定义。[RUO-86](https://linear.app/agentictrpg/issue/RUO-86) · [RUO-77](https://linear.app/agentictrpg/issue/RUO-77)。
-- **显式撤离 [DECIDED]（2026-11-25）。** PC 和 NPC 在自己的 Turn 通过同一获准入口提出撤离。退出资格沿用本场开战时选定的策略。
+- **额外终结条件 [DECIDED]。** 受信发起方可在统一开战时选择一个已注册的额外条件，提交后固定到本场。现有 `combat.close` 检查点先用绑定 RE 判断规则上的遭遇胜负（Combat Outcome）。如果本场仍在继续，SM 可在同一固定遭遇状态上调用受信条件提供方，并把成立的条件作为类型化事实交给 RE。满足时采用现有的强制结束结果，记录条件身份及对应回执，额外条件本身不产生击杀或经验奖励。具体剧情条件与触发系统如何选择由后续工单定义。[RUO-86](https://linear.app/agentictrpg/issue/RUO-86) · [RUO-77](https://linear.app/agentictrpg/issue/RUO-77)。
+- **战斗撤离（Combat Withdrawal）[DECIDED]（2026-11-25）。** PC 和 NPC 在自己的个人回合通过同一获准入口提出撤离。退出资格沿用本场开战时选定的策略。
   - **固定防守。** 普通移动的完整路线必须留在区域内。普通步行的斜向步遵守网格的拐角限制，两侧正交邻格也必须在区域内。此边界参与普通步行投影，视线和攻击继续采用场景本身的几何事实。到达边界格后，可显式请求踏入同 Scene 的相邻区域外格，或通过实际可用的有向 Scene 通路撤离。RE 按战斗移动结算一条合法的移动边，成功到达后 SM 才采用撤离。
   - **距离追击。** 从角色已提交的位置，按当前机械网格距离核对最近仍在战的敌对参战者。达到本场门槛后才可显式撤离。达到距离只构成准入，撤离命令沿用角色当前的实际位置。
-  - 撤离的 NPC 离开本场出手队列。仍有对手参战时，SM 采用 RE 的交棒结果，剩余参战者继续按共享 Round 行动。唯一 PC 或最后一名对手撤离时，同一命令共同提交实际位置、离场、撤离结局和恢复实时探索。撤离保留角色和世界事实，不计为击杀，同一 Session 可再次开战。两种模式的公开路径验收见 [RUO-81](https://linear.app/agentictrpg/issue/RUO-81)。
+  - 撤离的 NPC 离开本场出手队列。仍有对手参战时，SM 采用 RE 的交棒结果，剩余参战者继续按共享战斗轮行动。唯一 PC 或最后一名对手撤离时，同一命令共同提交实际位置、离场、撤离结局和恢复实时探索。撤离保留角色和世界事实，不计为击杀，同一 Session 可再次开战。两种模式的公开路径验收见 [RUO-81](https://linear.app/agentictrpg/issue/RUO-81)。
 - **撤离与战斗时钟的临时准入限制 RUO-81-F1。** 当撤离会留下无法按现有生命周期处理的活跃战斗时钟时，拒绝此撤离，不改变位置、效果或时钟。普通移动仍沿各自的规则和准入处理，已有世界时间期限按原时钟处理。待验证撤离后的回合效果、专注和反应期限如何保存、结束或继续，再移除该限制。[RUO-45](https://linear.app/agentictrpg/issue/RUO-45)。
 - 固定防守的候选撤离使用已有的单步移动采用能力。需要暂停或组合复杂移动反应的撤离仍须单独接通并验收。强制位移及跨 Scene 持续作战的完整规则覆盖另议。
 - 资源始终按原 Actor 的实际支付者归属记录；既有 `CombatOutcome.expended_resources` 的已知缺陷必须通过独立正确性用例检验，不能照搬旧有错误聚合。

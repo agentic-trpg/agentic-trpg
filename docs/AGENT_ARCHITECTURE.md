@@ -102,15 +102,15 @@ Human Player -> DM Planner -> submit_command(TypedCommand) / trusted authorizati
 
 ### 2.1 Agent Host
 
-**当前可用的模型接入。** 本次检查的 `trpg-agents` main `02ed108` 提供 LiteLLM 和自定义 Chat Completions 接入及连接探针。完整宿主仍需把认证后的调用、SM 任务、模型上下文和输出派发接通，并验证真实模型闭环。SM 侧的可调用路径见 [§8.0](#80-当前-sm-接入)。[trpg-agents 已提交入口](https://github.com/agentic-trpg/trpg-agents/blob/02ed108db1338c31a18c03aef0191eaee51605d6/README.md)
+**当前可用的模型接入。** 本次检查的 `trpg-agents` main `02ed108` 提供 LiteLLM 和自定义 Chat Completions 接入及连接探针。完整代理宿主仍需把认证后的调用、SM 任务、模型上下文和输出派发接通，并验证真实模型闭环。SM 侧的可调用路径见 [§8.0](#80-当前-sm-接入)。[trpg-agents 已提交入口](https://github.com/agentic-trpg/trpg-agents/blob/02ed108db1338c31a18c03aef0191eaee51605d6/README.md)
 
-Agent Host 严格是 **LLM Runtime / Orchestration Infrastructure**，属于 Agent DM 内部基础设施，不是游戏领域的权威调度中心。负责：
+代理宿主（Agent Host）是 Agent DM 内部的模型运行与调用编排基础设施。游戏事实及任务完成的权威仍由 SM 按领域管理。代理宿主负责以下工作。
 
 - 接收 SM 创建或批准的 JEV / EVA 运行请求、授权 NPC View / Recent OB / Work 与可信身份绑定，按任务用途/角色构建 Prompt / Context，传输授权 OB 增量及失效通知，禁止原始完整 Package 进入 NPC Prompt。
 - 模型调用、超时、有限重试、尽力取消；分配每次尝试的 `invocation_id`，记录日志、延迟、Token Usage 和模型配置。
 - Interactive Context 的创建、复用、按序追加、预算保护、释放/重建（MVP 不新增智能压缩）；Background One-shot Context 的创建与释放，不隐式激活 Interactive Agent。
 - Context Builder、Token Budget、Prompt Cache 优化、运行时模型执行队列及临时 Runtime Metadata。
-- 检查输出格式，执行 Tool Call 的受控适配与传输，以 evaluation_id + Result 递交 SM，分别反馈 EvaluationReceipt / Command Receipt；不语义筛选 Meta。
+- 检查输出格式，执行 Tool Call 的受控适配与传输，以 evaluation_id + Result 递交 SM，分别反馈认知评估回执（`EvaluationReceipt`）和命令回执（`CommandReceipt`）；不语义筛选 Meta。
 - 向 SM 报告超时、取消、Context 可用性等运行时信号，由 SM 判断领域任务、模式与完成状态。
 
 Host **不拥有或持久管理** World / NPC Meta、ObservationProcessingStatus、游戏结果或任务完成决定；缓存和日志不成为第二权威。WorldFacts 管唯一世界时钟，Session 提供引用，Cognition 管 Schedule / Gate / 任务授权 / 模式，Perception 管观察生命周期，模型等待不占写锁。已审阅测试的内部模块可经受控领域/持久化接口管理本领域状态，不必反复包装成外部 Agent；Host/LLM 输出、Coding Agent 生成物及未验证脚本不继承这种信任。固定结构化协议与已有机制组合优先，未知字段不产生执行语义，禁止任意数据库/属性写入。
@@ -467,7 +467,7 @@ Committed Event / Event-time Perception
 
 Inactive NPC 遭遇重大目击时，可经 Gate 触发**独立、一次性、有界**的 Background LLM Evaluation。Context Builder 组装 SM 提供的完整授权 Profile / Episodic Memory / Belief History / Relationship / Goal / Plan 和 Task 冻结的完整授权 Recent OB List（含 processed／pending），不做语义筛选；可使用与 Interactive Mode 不同的 System Prompt、模型和 Builder。输出统一 `NPCEvaluationResult`，以 evaluation_id + Result 递交 SM；Memory、Belief、Relationship、Goal、Plan 和 Action Intent 均可为空；不限制为只有认知更新。
 
-Background 调用**不创建、不恢复、不激活 NPC Interactive Agent**，调用完成后释放临时 Context；唯一选定 Result、原子 Meta、待处理任务及可靠输出交接由 SM 保存；执行另用 Command Receipt。稳定 `evaluation_id / trigger_id / source_observation_ids` 与 EvaluationStatus / NPCStateVersion、预算及重入控制防止重复认知/行动。模型失败保留 Observation 与任务，不允许 DM 冒充 NPC。Active Interactive NPC 收到相同重大观察时由 SM 批准任务、Host 执行其当前 Interactive LLM，无须等待玩家先发言，也不另开 Background 调用。
+Background 调用**不创建、不恢复、不激活 NPC Interactive Agent**，调用完成后释放临时 Context；唯一选定 Result、原子 Meta、待处理任务及可靠输出交接由 SM 保存；行动执行另用命令回执。稳定 `evaluation_id / trigger_id / source_observation_ids` 与 EvaluationStatus / NPCStateVersion、预算及重入控制防止重复认知/行动。模型失败保留 Observation 与任务，不允许 DM 冒充 NPC。Active Interactive NPC 收到相同重大观察时由 SM 批准任务、Host 执行其当前 Interactive LLM，无须等待玩家先发言，也不另开 Background 调用。
 
 ### 6.4 Context 资源管理与 Memory Persistence 独立
 
@@ -636,15 +636,15 @@ submit_npc_evaluation_result(
 ) -> EvaluationReceipt
 ```
 
-不需要额外 Proposal 信封。SM 从 Task 恢复 Session、NPC、模式、版本、观察与权限，可信调用身份来自运行环境，不接受 LLM 自报。EvaluationReceipt 是必要结构化反馈，不新增独立服务或复杂公共回执系统。详细语义见 [`MODULE_CONTRACTS.md` §9.4](./MODULE_CONTRACTS.md#94-npcevaluationresult原子-meta-与结果幂等-proposed-not-implemented)。
+不需要额外 Proposal 信封。SM 从 Task 恢复 Session、NPC、模式、版本、观察与权限，可信调用身份来自运行环境，不接受 LLM 自报。认知评估回执是必要的结构化反馈，不新增独立服务或复杂公共回执系统。详细语义见 [`MODULE_CONTRACTS.md` §9.4](./MODULE_CONTRACTS.md#94-npcevaluationresult原子-meta-与结果幂等-proposed-not-implemented)。
 
-Meta 整批合法才原子提交，一项非法整批不写、当前有效 EVA 有限修正；SM 仅确定性验证，不做自然语言语义核验或改写 Belief。Action Intent 独立拒绝/交接 Typed Command，不回滚合法 Meta，Command Receipt 与 EvaluationReceipt 分开。
+Meta 整批合法才原子提交，一项非法整批不写、当前有效 EVA 有限修正；SM 仅确定性验证，不做自然语言语义核验或改写 Belief。Action Intent 独立拒绝/交接 Typed Command，不回滚合法 Meta，命令回执与认知评估回执各自对应独立流程。
 
 ### 8.3 故障、修正与恢复
 
 Timeout / API Error、Schema 非法、Meta 验证失败分别反馈：单次 Invocation 失败不终止整个 EVA，任务有效且有预算时保持 running，同 evaluation_id 可换新 invocation_id 有界重试/修正。只有重试耗尽或明确无法继续才最终 failed，SM 保存未完成 Observation；模式切换为 cancelled。模式切换直接撤销旧有效 EVA、授权新 Task，不等待旧反馈。取消任务不能借新 Invocation 继续提交。
 
-EVA 提交响应丢失查询 evaluation_id 的持久结果；Command 响应丢失查 command_id 的独立回执，不盲目重问模型或重掷骰。动作失败反馈可以继续动作交互，不自动重做整次 EVA。
+EVA 提交响应丢失时按 `evaluation_id` 查询认知评估回执。游戏命令响应丢失时按命令编号（`command_id`）查询命令回执，不盲目重问模型或重掷骰。动作失败反馈可以继续动作交互，不自动重做整次 EVA。
 
 SM 持续不可用/持久化失败则停止权威推进，进入暂停/错误/待恢复，无法写库时不伪称已落盘。Host 不接管状态、无影子权威副本或独立游戏队列。恢复依据 SM Task / 已选 Result / Meta / 可靠交接 / Command Receipt；非战斗恢复必需，战斗精确续玩仍 Post-MVP，不增加分布式协调。
 

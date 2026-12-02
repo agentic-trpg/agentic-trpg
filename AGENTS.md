@@ -4,8 +4,10 @@ instance-field and passage-index implementation; this prose batch does not close
 remaining recovery/multiplayer limits. Resolve required sibling documents from the
 logical parallel workspace. -->
 
-# Documentation maintenance
+# 文档维护
 
+- 新写或修改中文项目文档时，查 [项目术语表](docs/TERMINOLOGY.md) 选用中文标准名。首次定义可附英文标准名或代码标识。术语有歧义时，沿词表链接核对权威契约和适用版本。
+- 修改源码说明时，按 [源码说明与开发工作流程](docs/CODE_DOCUMENTATION.md) 核对真实行为，用同一词表的英文标准名。
 - 查看、认领或更新待办时，读 [Linear 项目与 Issue 流程](docs/LINEAR_WORKFLOW.md)。
 
 - Runtime owner fields and local-query/admission rules are authoritative in MC §2.3a. Read that section before changing caches, snapshots, indices or domain consumers. Follow instance associations and existing indices from the target; do not replace local checks with Session/Scene scans. Distinguish actual consumer migration from added fields. Preserve per-mutation SQLite persistence, candidate/savepoint isolation, fixed inputs and all-context recovery invalidation; retain cold loading and bounded retention. Current branch evidence is in `docs/reviews/RUNTIME_INSTANCE_OWNERSHIP.md`.

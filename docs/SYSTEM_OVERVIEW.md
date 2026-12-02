@@ -18,7 +18,7 @@
 [RE main 总览](https://github.com/agentic-trpg/trpg-rules-engine/blob/main/docs/SYSTEM_OVERVIEW.md) 进入。
 
 已有 SM 运行组件、受限 Stateless 求值、Bridge HTTP 和 Demo 不能等同于完整产品。
-完整 Agent Host／玩家 UI、目标中的 Agent 调度与叙事闭环仍需各自实现和验收；
+完整代理宿主／玩家 UI、目标中的 Agent 调度与叙事闭环仍需各自实现和验收；
 Bridge/Demo 的存在不能代替这些目标组件。范围由 MVP Scope 决定。
 
 ## 2. 文档模块及权威层级
@@ -50,7 +50,7 @@ MC 是跨模块架构权威，MVP Scope 管范围，领域文档在其内细化�
 ### 运行请求的整体方向
 
 1. 外部可信适配层先完成认证，构造 SM 的 `TrustedContext` 和类型化请求。
-   本仓库没有提供一个已经部署的统一 Agent Host。
+   本仓库没有提供一个已经部署的统一代理宿主。
 2. SM 创建／加载 Session，按权限、绑定、版本、幂等和领域前提接收命令。
 3. 普通 World 操作由领域组件处理；需要 D&D 规则时，SM 构造固定 Snapshot、
    `RuleEvaluationRequest`、规则绑定及显式 RNG，将计算交给 RE。
@@ -110,11 +110,13 @@ SM 安装的 RE 由它的 `pyproject.toml`／`uv.lock` 固定，不自动等于�
 | GUI 和 DM 读取普通攻击预览 | [MC §4.4](MODULE_CONTRACTS.md#44-action-availability-query-decided-partially-implemented) | RE 共用正式攻击的规则判定，SM 按可信调用权限披露结构化命中率、骰式和原因 |
 | 动作内激励、存档和主动读档 | [MC §8.3a](MODULE_CONTRACTS.md#83a-单人-mvp-探索动作内激励的存档边界) | SM `service.py`、`session_checkpoints.py`、`action_pending.py`；对照真实机关、妖火、灾祸术和读档回归 |
 | 机关触发与来源掩护 | [AP-14](ADVENTURE_PACKAGE_SCHEMA.md#63-机关环境危害非战斗技能挑战ap-14)、[MC §4.2a](MODULE_CONTRACTS.md#42a-按规则声明补齐求值事实) | 对照按顺序结算的机关、按对象和锁匹配的撬锁失败，以及独立豁免的 World 来源事件 |
+| 项目术语、英文源码名与权威定义 | [项目术语表](TERMINOLOGY.md) | 沿对应契约确认术语指代和适用范围，按 [源码说明规范](CODE_DOCUMENTATION.md) 选用英文标准名 |
+| 命令响应丢失或尚有未完成的进度 | [MC §2.2 命令重放](MODULE_CONTRACTS.md#22-幂等语义-decided--proposed)、[MC §6.4 续办与故障](MODULE_CONTRACTS.md#64-原子性与故障-decided) | 按原命令编号查询命令回执，核对当前入口是否支持保存进度 |
 | RE 返回结果后谁负责采用和提交 | [MC §6.1 执行时序](MODULE_CONTRACTS.md#61-执行时序-decided-partially-implemented) | [SM 规则采用](https://github.com/agentic-trpg/trpg-state-machine/blob/main/src/trpg_state_machine/rule_execution.py)；[真实检定与回执回归](https://github.com/agentic-trpg/trpg-state-machine/blob/main/tests/test_session_memory_rng_failures.py) |
 | SQLite 已提交但 RAM 发布失败 | [MC §6.4 原子性与故障](MODULE_CONTRACTS.md#64-原子性与故障-decided) | [Store](https://github.com/agentic-trpg/trpg-state-machine/blob/main/src/trpg_state_machine/storage.py)；[发布故障回归](https://github.com/agentic-trpg/trpg-state-machine/blob/main/tests/test_session_memory_runtime.py) |
 | 活跃战斗进程退出后能否继续 | [MC §8.2](MODULE_CONTRACTS.md#82-必须明确不支持的场景-open)、[MVP §6.3](MVP_SCOPE.md#63-state--memory--knowledge) | [SM 恢复入口](https://github.com/agentic-trpg/trpg-state-machine/blob/main/src/trpg_state_machine/service.py)；[独立进程回归](https://github.com/agentic-trpg/trpg-state-machine/blob/main/tests/test_dnd_hardening.py) |
 | 新增规则求值能力 | MC §4、References、RE Stateless 合同 | RE admission／计算／Delta；SM 适配、pin 与采用范围另验 |
-| NPC 任务、认知或输出 | [SM 现有 NPC 调用](AGENT_ARCHITECTURE.md#80-当前-sm-接入)、[MC §9 目标契约](MODULE_CONTRACTS.md#9-agent-host--npc-evaluation--memory--dmp1-接口边界) | 按问题读 SM 任务、结果和输出接口；Host 目标见 Agent §2.1 |
+| NPC 任务、认知评估回执或代理宿主职责 | [SM 现有 NPC 调用](AGENT_ARCHITECTURE.md#80-当前-sm-接入)、[MC §9 目标契约](MODULE_CONTRACTS.md#9-agent-host--npc-evaluation--memory--dmp1-接口边界) | 按问题读 SM 任务、结果和输出接口；代理宿主的目标职责见 [Agent §2.1](AGENT_ARCHITECTURE.md#21-agent-host) |
 | 加载冒险包并创建 Session | [可运行示例](ADVENTURE_PACKAGE_SCHEMA.md#81-可运行示例)、[当前 Loader 字段](ADVENTURE_PACKAGE_SCHEMA.md#44-目标内容格式与当前-sm-loader-的区别) | [SM Loader](https://github.com/agentic-trpg/trpg-state-machine/blob/4d62c6ec23e06f8d13056414aee12d57e917c435/src/trpg_state_machine/package.py)、[输入校验回归](https://github.com/agentic-trpg/trpg-state-machine/blob/4d62c6ec23e06f8d13056414aee12d57e917c435/tests/test_package.py) |
 | 跨仓库结构／接口同步 | 本页、相关 MC 和当前源码 | 本库 `trpg-contract-sync`；核对两边总览、DOC、Progress 和 pin |
 | 局部说明修正 | CODE_DOCUMENTATION 和当前函数／调用方 | 实现库 `trpg-code-documentation`；无需机械改动系统总览 |

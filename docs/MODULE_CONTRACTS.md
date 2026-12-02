@@ -469,15 +469,15 @@ RE 远端重试已成功：同名分支为上述 `74d9e08`，main 为 `e5254a2ac
 
 ### 2.2 幂等语义 `[DECIDED + PROPOSED]`
 
-Create Session 尚无 session_id，使用可信 `(principal_id, command_id)`，创建结果见 §10。以下适用于普通游戏命令，按 `(session_id, command_id)` 在 State Machine 的**持久数据库**中去重：
+Create Session 尚无 session_id，使用可信 `(principal_id, command_id)`，创建结果见 §10。普通游戏命令由会话 ID（`session_id`）和命令编号（`command_id`）构成命令键，在 SM 的持久数据库中去重。命令指纹（`command_fingerprint`）用于识别同一命令键下的请求内容。
 
-- **相同 Fingerprint、已提交：** 返回原 `CommandReceipt`，不重新掷骰、不重复扣资源、不重复发事件。
-- **相同 ID、不同 Fingerprint：** `idempotency_conflict`；不执行。
+- **相同命令指纹、已提交：** 命令重放返回原命令回执（`CommandReceipt`），不重新掷骰、不重复扣资源、不重复发事件。
+- **相同命令键、不同命令指纹：** `idempotency_conflict`；不执行。
 - **首次请求，尚无终态：** 可进入求值；必须解决并发重入（唯一约束 + 原子 claim / 提交校验），不能只在内存中判断。
 - **已完成的确定性拒绝：** 可记录原 `CommandReceipt`；变更输入需要新 `command_id`。
 - **网络中断，是否提交未知：** 调用 `get_command_receipt(session_id, command_id)` 查询，**不可**简单改用新 ID 重试。
 
-可信端校验 principal_id 的权限与适用时的 Actor 控制绑定，或受信系统/世界事件的机械来源和目标；无 Actor 分支不能绕过授权。Replay 不能突破当前授权策略。原样重试复用 command_id，修改 payload / 裁决后果等命令内容须用新 command_id；状态/反馈未知先查原回执。确定性拒绝不强制重新调用 LLM，仅需新情境语义判断时才有界重规划。
+可信端校验 principal_id 的权限与适用时的 Actor 控制绑定，或受信系统/世界事件的机械来源和目标；无 Actor 分支不能绕过授权。命令重放仍受当前授权策略约束。原样重试复用命令编号，修改 payload 或裁决后果等命令内容须用新命令编号。状态或反馈未知时先查原命令回执。确定性拒绝不强制重新调用 LLM，仅需新情境语义判断时才有界重规划。
 
 ### 2.3 运行时数据复用、派生 Snapshot 与版本有效性 `[DECIDED]`
 
@@ -923,7 +923,7 @@ StateSnapshot 是 **CombatSnapshot / NonCombatSnapshot 两种情境**的判别�
 
 1. **RE 声明规则需要的事实。** 根据原动作、绑定规则和已知相关事实，确定后续需要的事实类型及具体角色、目标或来源。已有资料足够时直接求值。依赖准备不掷骰、不支付资源、不推进游戏进度。能从动作或规则推出的值沿用原输入。
 2. **SM 统一取齐并固定。** 按已知实例及相关关系，从 Character、Effects、World、Activity 或 Combat 等现有事实所有者取值。相同事实类型复用读取入口。基础资料和补充资料使用同一一致读取范围，并保持 §4.2 所要求的完整相关机械闭包。版本变化按 §6 重验和处理。
-3. **RE 先核对必要事实，再正式求值。** 例如恐惧影响某次检定时，需要检定者能否看见恐惧来源。已知看不见是有效事实，缺少该关系必须按准入边界处理。优势、劣势与抵消由 RE 根据适用规则判定，并随该次骰点记录来源。SM 仍按 §6 采用候选结果。
+3. **RE 先核对必要事实，再正式求值。** 定向视线（Directed Line of Sight）以观察者和目标区分方向。恐惧影响检定时，规则需要的是检定者能否看见恐惧来源，这还可能涉及照明、遮蔽和观察者的有效感官。已知看不见是有效事实，缺少该关系必须按准入边界处理。优势、劣势与抵消由 RE 根据适用规则判定，并在该次骰据（Roll Evidence）中记录来源。SM 仍按 §6 采用候选结果。
 
 规则的事实需求与读取方式各自复用。新动作使用已支持的判定、触发及结果类型时，可以沿用既有处理。新规则若引入此前未表达的事实，再为该种事实补读取和验收。操作中不同阶段使用实际阶段的隔离候选事实。须等待玩家选择的中途续算沿 §8 独立处理。
 
@@ -1205,7 +1205,7 @@ Command / trusted system work -> authorization + original idempotency-key lookup
    and construct only permitted projections from that version
 ```
 
-持久写入和运行发布范围由真实变化决定，不每条命令保存、重载或扫描整个世界，不要求全 Session 拷贝。已开始的固定旧读取继续表示旧版本；新当前态操作不能在 SQL 已提交而 RAM 尚未就绪时读落后状态。对外成功必须等待对应内存版本就绪；Receipt 在数据库已提交而发布故障时仍是真实持久结果，不能改称未提交失败。Outbox 投递在提交后可靠重试；需要当前投影的消费者也须等待对应版本可读。
+持久写入和运行发布范围由真实变化决定，不每条命令保存、重载或扫描整个世界，不要求全 Session 拷贝。已开始的固定旧读取继续表示旧版本；新当前态操作不能在 SQL 已提交而 RAM 尚未就绪时读落后状态。对外成功必须等待对应内存版本就绪；命令回执在数据库已提交而发布故障时仍是真实持久结果，不能改称未提交失败。可靠发件箱（Outbox）在提交后可靠重试投递；需要当前投影的消费者也须等待对应版本可读。
 
 保留 accepted 合法尝试失败（可能支付成本）、rejected、unsupported、conflict、pending_choice 与 Schema／传输／存储故障区别。非 accepted 不应用未获准的部分机械 Delta／RNG／候选事件；获准拒绝记录、任务元数据或持久选择进度确有变化时同样经过提交／发布边界。不能把所有非成功响应解释成无状态变化；Continuation 前缀语义仍按 §8 OPEN 边界处理。
 
@@ -1215,7 +1215,7 @@ Command / trusted system work -> authorization + original idempotency-key lookup
 
 **适用范围：** 本节描述目标契约；同名当前接口并非全部缺失，见 §1.6 的 Current Implemented Interface／Gap。具体目标字段或未接线分支仍按本节标记，不能以当前受限实现代替目标。
 
-统一使用 `(session_id, command_id)` 关联与查询命令结果；CommandReceipt 是结构化持久结果，不新增独立回执服务、回执 ID、二次 ACK 或独立验证流程。Fingerprint 防止同命令键被不同请求复用。
+命令回执（`CommandReceipt`）是结构化持久结果。按 `(session_id, command_id)` 关联和查询，使用命令指纹防止不同请求复用同一命令键。此契约沿用共享提交和查询入口，不新增独立回执服务、回执 ID、二次 ACK 或独立验证流程。
 
 ```yaml
 schema_version: module-contracts/0.2
@@ -1232,7 +1232,7 @@ result_ref: result.cmd.example.001
 
 上述是 committed 分支字段关系。committed 必须与全部状态/RNG/正式事件/Outbox 同事务落盘，数据库 COMMIT 后才成为持久结果；正常成功返回及当前投影还须等待对应 RAM 版本发布就绪（§6.1）。rejected / conflict 必须有结构化原因、不含已提交机械事件；pending_choice 仅关联获授权的 PendingOperation。各分支具体类型与字段可空性仍 [OPEN]，不能据此增加另一套回执协议。
 
-RuleEvaluationResult 与 CommandReceipt 的状态不共用枚举：规则 accepted 经成功提交才对应 committed，规则 rejected / unsupported 可对应 rejected 并保留原因，needs_choice 对应 pending_choice；版本冲突对应 conflict。Schema / 异常 / 传输错误保持各自错误类别，不因此增加规则结果状态；尚未确认提交时先查询持久命令记录。
+规则求值结果（`RuleEvaluationResult`）与命令回执的状态不共用枚举：规则 accepted 经成功提交才对应 committed，规则 rejected / unsupported 可对应 rejected 并保留原因，needs_choice 对应 pending_choice；版本冲突对应 conflict。Schema / 异常 / 传输错误保持各自错误类别，不因此增加规则结果状态；尚未确认提交时先查询持久命令记录。
 
 响应丢失用 `get_command_receipt(session_id, command_id)` 查原结果；已提交不因反馈失败回滚，不更换 ID 再执行。只读 Availability Query 不走该回执。world_version 对机械/世界状态变更单调推进；**仅事件/元数据提交是否及如何推进 World Version 为 [OPEN]**，不在本轮用事件序号代替状态版本或冻结空提交策略。
 
@@ -1249,7 +1249,7 @@ RuleEvaluationResult 与 CommandReceipt 的状态不共用枚举：规则 accept
 
 ### 6.4 原子性与故障 `[DECIDED]`
 
-相关领域事实、版本、RNG、必要正式事件／非战斗阶段证据或战斗审计、Receipt、Outbox 与可靠工作在**同一 SQLite 短事务**内增量提交。SQLite 与 RAM **不是跨介质 ACID 事务**；正确性依靠持久提交、受控发布、版本校验、故障暂停及恢复协议，不能声称两者天然原子同步。RE／LLM／外部 I/O 不占写事务或世界提交临界区。
+相关领域事实、版本、RNG、必要正式事件／非战斗阶段证据或战斗审计、命令回执、可靠发件箱与可靠工作在**同一 SQLite 短事务**内增量提交。SQLite 与 RAM **不是跨介质 ACID 事务**；正确性依靠持久提交、受控发布、版本校验、故障暂停及恢复协议，不能声称两者天然原子同步。RE／LLM／外部 I/O 不占写事务或世界提交临界区。
 
 | 故障边界 | 必须行为 |
 |---|---|
@@ -1257,9 +1257,11 @@ RuleEvaluationResult 与 CommandReceipt 的状态不共用枚举：规则 accept
 | COMMIT 结果未知 | 按原 command_id／既有稳定工作键与持久回执对账；不能直接重掷或重复应用；不能确定则暂停 |
 | 数据库已提交、RAM 未发布即崩溃 | 重启从已提交事实、RNG、回执及可靠工作恢复，不依赖旧进程对象 |
 | 数据库已提交、RAM 发布异常且进程存活 | 暂停该 Session 的当前态推进，阻止落后读取和后续写入；按数据库对账并重建受影响状态／索引，校验后再开放。不得把持久成功伪装成未提交失败 |
-| RAM 已发布、响应丢失 | 原命令重试返回原回执；不再应用 Delta、支付或掷骰 |
+| RAM 已发布、响应丢失 | 按原命令编号重试，通过命令重放返回原命令回执；不再应用 Delta、支付或掷骰 |
 | Outbox 投递失败 | 可靠、幂等重试并保留进度；不回滚已提交世界事实 |
 | 迁移／导入／修复／维护 | 活跃状态不得被脚本绕过协调直接改库；先停用／排空该 Session，受控持久修改后重新加载校验，再开放。具体工具协议 OPEN |
+
+命令重放按 [§2.2](#22-幂等语义-decided--proposed) 返回已有的命令回执。命令续办指在支持保存进度的流程中，按同一命令编号从该命令的持久进度继续未完成工作。中途选择、可持久保存的进度和精确续玩的适用范围按 [§8.1–§8.3](#81-mvp-首选-proposed) 核验。
 
 基础事实恢复与玩法继续分开验收。正常崩溃恢复先核对 Schema、Package／Ruleset、提交结果和可靠工作，再重建活跃 RAM 与必要索引；昂贵派生结果按需重算。定期／手动存档用于一致备份、命名检查点和受控回档，不是普通命令唯一的持久化入口；不能把复制正在写入的 SQLite 主文件等同完整存档。备份须覆盖一致 SQLite 状态，受控回档不能静默覆盖已提交副作用。活跃战斗、PendingChoice／Continuation 的精确续玩限制仍按 MVP／§8，不因事实可恢复而宣称任意阶段可执行。
 
@@ -1377,9 +1379,9 @@ ActivityRecord 最小语义：activity_id、actor／session、类型、目标引
 
 #### C12 Effects 与规则／角色／世界
 
-**探索感官与目标效果（RUO-48／53／54）[DECIDED; PARTIALLY IMPLEMENTED]。** 同一次观察从角色基础感官、当前有效 Effects／Conditions 得到观察者的有效能力和各自范围，从目标的当前效果和 World 实例取得有效状态。World 提供实际光照、视觉遮蔽、视线和完全掩护。RE 对这组同版本输入求值，SM 的对象详情、场景对象列表及公开空间视图复用逐观察者结果并按 §3.5 授权披露。缓存依赖覆盖相关观察者、目标、效果和实际光照／遮挡来源。建立、终止、移动、重开与回滚均遵守 §2.3。[RUO-48](https://linear.app/agentictrpg/issue/RUO-48) · [RUO-53](https://linear.app/agentictrpg/issue/RUO-53) · [RUO-54](https://linear.app/agentictrpg/issue/RUO-54)
+**探索感官与目标效果（RUO-48／53／54）[DECIDED; PARTIALLY IMPLEMENTED]。** 同一次观察从角色基础感官、当前有效 Effects／Conditions 得到观察者的有效能力和各自范围，从目标的当前效果和 World 实例取得有效状态。World 提供实际光照、视觉遮蔽、视线（Line of Sight）和完全掩护（Total Cover）。RE 对这组同版本输入求值，SM 的对象详情、场景对象列表及公开空间视图复用逐观察者结果并按 §3.5 授权披露。缓存依赖覆盖相关观察者、目标、效果和实际光照／遮挡来源。建立、终止、移动、重开与回滚均遵守 §2.3。[RUO-48](https://linear.app/agentictrpg/issue/RUO-48) · [RUO-53](https://linear.app/agentictrpg/issue/RUO-53) · [RUO-54](https://linear.app/agentictrpg/issue/RUO-54)
 
-- **观察者能力。** 识破隐形把绑定规则中的能力转为结构化有效感官，在通常的视线、照明与遮挡条件下看见视野候选内的隐形目标，不附加固定半径；其以太位面能力待位面事实单独验收。真视沿各来源给出的距离，在范围内看见隐形并穿透普通及魔法黑暗，不穿透浓雾或完全掩护；视觉幻象、魔法变形原形及以太位面须有对应世界事实后分别验收。真知术完整公开施法还须核验材料消耗。盲视在其范围内独立于眼睛、黑暗、浓雾及目盲判断普通或隐形目标，仍受完全掩护限制。目盲按每条来源保留身份与期限，求值时停用依赖眼睛的视觉，不改写基础感官；仍有效的盲视继续可用。目盲／耳聋术的回合末重复豁免与耳聋／声音另按各自流程验收。
+- **观察者能力。** 识破隐形把绑定规则中的能力转为结构化有效感官，在通常的视线、照明与遮挡条件下看见视野候选内的隐形目标，不附加固定半径；其以太位面能力待位面事实单独验收。真视沿各来源给出的距离，在范围内看见隐形并穿透普通及魔法黑暗，不穿透浓雾或完全掩护；视觉幻象、魔法变形原形及以太位面须有对应世界事实后分别验收。真知术完整公开施法还须核验材料消耗。盲视在其范围内独立于眼睛、黑暗、浓雾及目盲判断普通或隐形目标，仍受完全掩护限制。目盲按每条来源保留身份与期限，求值时停用依赖眼睛的视觉，不改写基础感官；仍有效的盲视继续可用。目盲／耳聋术在回合结束时的重复豁免与耳聋／声音另按各自流程验收。
 - **目标有效隐形。** `target.is_invisible` 是本次求值属性。有生效的 `Invisible` 来源且没有生效的隐形抑制来源时为真。Character 保存独立 `Invisible` 条件，World 保存配置的物体基础隐形，Effects 保存关联的隐形术及妖火来源身份和期限。光灵沿用同一来源模型验收。抑制结果从这些事实派生。结束一条抑制时保留其他来源，全部抑制结束后按原来源当时是否仍有效重新求值。隐形目标仍可作为观察者。
 - **妖火与光灵的共同目标贡献。** 对实际受影响的每个生物或物体，效果抑制该目标的隐形收益，并以该目标当前位置为锚投影 10 尺微光。光照随目标移动、来源结束而变化，照到别的目标时只按普通微光消费。妖火在施法时以 20 尺立方选定物体及敏捷豁免失败的生物，范围不成为持续移动区域；后来进入微光的未选中隐形目标不失去隐形收益。光灵命中后复用这两项贡献，持续至施法者下一回合结束；其完整施法、命中、光耀伤害及回合边界另行验收。攻击优势仍以攻击者能看见受影响目标为前提，随战斗验收。
 
@@ -1387,7 +1389,7 @@ ActivityRecord 最小语义：activity_id、actor／session、类型、目标引
 
 **2026-11-23 探索感知验收范围。** 本段对应 SM `4a67d4f637890f3dc31546924914076abe414872` 及其锁定的 RE `48f8800c9c0286b972b7c946bf1060090d6545d1`（`dnd5e-evaluation/63`）。真实 JSON 命令验证识破隐形和妖火。公开观察者视图验证隐形生物、配置隐形的物体、真视、盲视和目盲。妖火由每个被选目标提供隐形压制和 10 尺微光，保留独立隐形来源。现有规则未完整支持的豁免修正由 [RUO-56](https://linear.app/agentictrpg/issue/RUO-56) 跟踪（`RUO-54-F1`），未知容器开合／覆盖边界需要 World 事实（`RUO-54-F2`）。`get_spatial_view.tremor_cells` 验证地面和墙面接触、当前物体位置切断的连接、重开、权限，以及在效 Stonecunning 与通用震感并存。建立实时贴墙或飞行姿态、当前运动物体、主动 Stonecunning 与次数支付分别按 `RUO-55-T-STANCE`、`RUO-55-T-MOTION`、`RUO-55-T-STONE-ACTION` 记录。真知术完整施法和位面、幻象、魔法原形按上文的独立边界验收。
 
-目标 EffectRecord 至少表达稳定完整身份、definition／ruleset 引用、source／caster、target、应用来源、生命周期状态、持续规则、所用时间域、已处理边界／去重记录、适用空间锚点，以及专注／Condition 应用关联。并非所有效果都需要所有字段，应按类型区分。
+目标 EffectRecord 至少表达稳定完整的效果实例 ID、definition／ruleset 引用、source／caster、target、应用来源、生命周期状态、持续规则、所用时间域、已处理边界／去重记录、适用空间锚点，以及专注／Condition 应用关联。并非所有效果都需要所有字段，应按类型区分。
 
 当前 RE 的效果身份依赖 `(target_id, id, origin)`；适配时必须保留完整身份及来源关系，不能只按法术名删除所有效果。
 
@@ -1399,7 +1401,7 @@ Effects 提供 `read_applicable`、`read_lifecycle_dependencies`、`apply_verifi
 
 探索治疗的实例包括可见目标的治疗真言、二环疗伤术、生命门徒的实付环位加值，以及希望信标的目标治疗取最大值。树肤术只提供 AC 下限，与治疗同时有效。效果应用、后续消费及解除均使用同一套角色效果事实。
 
-**受伤后的专注。** 一次已确认的伤害提供受伤者、实际伤害（含临时 HP 吸收部分）和该次伤害的身份，角色攻击、机关等来源共用 RE 的专注规则。Effects 按同一专注组的完整身份采用判定，并由现有持有者结束适用的角色效果或空间效果。伤害、RNG、结束效果及事件沿调用方既有事务共同提交。
+**受伤专注豁免（Concentration Saving Throw）。** 一次已确认的伤害提供受伤者、实际伤害（含临时 HP 吸收部分）和该次伤害的身份，角色攻击、机关等来源共用 RE 的专注规则。Effects 按同一专注组的完整身份采用判定，并由现有持有者结束适用的角色效果或空间效果。伤害、RNG、结束效果及事件沿调用方既有事务共同提交。
 
 Condition 多来源、专注结束、效果取消和区域移除需共同维护引用闭包。不要把同一 Condition 的来源抹掉后，在取消一个来源时错误清除其他来源。结束战斗／切换场景只触发适用规则，不默认全删效果。
 
@@ -1464,11 +1466,11 @@ Condition 多来源、专注结束、效果取消和区域移除需共同维护�
 
 探索的已审核组合包括无需额外规则求值的角色效果终止、机关重置和物品黎明恢复。候选逐项重查到期事实，并对实际可能改变先后的 Package 触发保留裁定路径。
 
-**战斗与探索共用回合调度 [DECIDED]（2026-11-25）。** 开战时，Session 内所有角色一起从实时探索切换到同步的 Round 调度，包括战斗区域外及其他 Scene 的角色。参战者按先攻顺序取得各自的 Turn，主动战斗行动须符合当前 Turn 和绑定规则，获准的 Reaction 依其触发规则结算。非参战者也进入回合制，沿同一个 Round 继续进行探索，仍适用探索行动规则，也不占战斗先攻位置。场外活动从同一时钟取得实际经过时间。战斗结束后，全员从已经提交的时间恢复实时探索。会话始终只有一条权威时间线。多人场外行动的提交顺序、等待、迟到加入和最后未满轮的时间处理仍 [OPEN]。多人场外调度 [NOT IMPLEMENTED]，首批验收为单玩家 Session。生命周期见 [SM Architecture §7](STATE_MACHINE_ARCHITECTURE.md#7-战斗有状态-combat-handler-与跨领域提交)。
+**战斗与探索共用回合调度 [DECIDED]（2026-11-25）。** 开战时，Session 内所有角色一起从实时探索切换到同步的战斗轮（Combat Round）调度，包括战斗区域外及其他 Scene 的角色。参战者按先攻（Initiative）顺序取得各自的个人回合（Turn），主动战斗行动须符合当前个人回合和绑定规则，获准的 Reaction 依其触发规则结算。非参战者也进入回合制，沿同一个战斗轮继续进行探索，仍适用探索行动规则，也不占战斗先攻位置。场外活动从同一个世界时钟（World Clock）取得实际经过时间。战斗结束后，全员从已经提交的时间恢复实时探索。会话始终只有一条权威时间线。多人场外行动的提交顺序、等待、迟到加入和最后未满轮的时间处理仍 [OPEN]。多人场外调度 [NOT IMPLEMENTED]，首批验收为单玩家 Session。生命周期见 [SM Architecture §7](STATE_MACHINE_ARCHITECTURE.md#7-战斗有状态-combat-handler-与跨领域提交)。
 
-每个完整 Round 只推进一次共享游戏时间，按绑定规则的轮时长和 TimeBinding 换算。D&D 2024 的一个 Round 约六个游戏秒，在 `world-time/1` 下采用六个 tick。[SRD 5.2.1，The Order of Combat，p.13](https://media.dndbeyond.com/compendium-images/srd/5.2/SRD_CC_v5.2.1.pdf#page=13)。一个 Round 可包含多个 Actor 的 Turn。墙钟用于宿主超时与性能，世界时间用于活动、燃料和观察生命周期。C15 的 Turn／Round 区分指认知交付粒度。场外探索进入同步回合、战斗范围与撤离边界是项目设计。
+关闭完整战斗轮时只推进一次共享游戏时间，按绑定规则的轮时长和 TimeBinding 换算。D&D 2024 的一个战斗轮约六个游戏秒，在 `world-time/1` 下采用六个 tick。[SRD 5.2.1，The Order of Combat，p.13](https://media.dndbeyond.com/compendium-images/srd/5.2/SRD_CC_v5.2.1.pdf#page=13)。一个战斗轮可包含多个角色的个人回合。先攻平手（Initiative Tie）指多个参战者先攻结果相同，适用的排序依据为会话绑定规则。墙钟用于宿主超时与性能，世界时间用于活动、燃料和观察生命周期。C15 用个人回合和战斗轮区分认知交付粒度。场外探索进入同步回合、战斗范围与撤离边界是项目设计。
 
-**Turn 的三个阶段与死亡豁免资格 [DECIDED]（2026-11-25）。** 开始阶段以角色刚进入本 Turn 时的 HP 与生命状态确定死亡豁免资格。按规则适用死亡豁免的角色须在入场时仍存活、未稳定且为 0 HP。结算适用的回合开始效果后，由绑定 RE 判定本 Turn 的主动行动资格。可行动角色在回合中按各项预算行动并显式 Pass。结束阶段结算适用的回合末效果，再处理交棒。
+**个人回合的三个阶段与死亡豁免资格 [DECIDED]（2026-11-25）。** 回合开始（Turn Start）以角色刚进入个人回合时的 HP 与生命状态确定死亡豁免（Death Saving Throw）资格。按规则适用死亡豁免的角色须在入场时仍存活、未稳定且为 0 HP。结算适用的回合开始效果后，由绑定 RE 判定本次个人回合的主动行动资格。可行动角色在回合中按各项预算行动并显式 Pass。回合结束（Turn End）结算适用的效果，再处理交棒。
 
 以正 HP 进入 Turn 后在开始阶段受伤归零，按绑定规则即时结算伤害与生命状态。若未死亡且仍无法行动，完成适用的回合末效果后自动交棒。本 Turn 不因此补掷死亡豁免。遭遇已满足机械终结条件时走关闭流程。对于以 0 HP 进入 Turn 且符合资格的角色，死亡豁免与其他同时触发的开始效果的结算顺序仍 [OPEN]。验收见 [RUO-45](https://linear.app/agentictrpg/issue/RUO-45)。
 
@@ -1671,7 +1673,7 @@ Long-term Memory／Belief／Relationship／Goal／Plan 经合法 SourceReference
 
 **目标：机械计算可以细，认知输入必须有界聚合。** 非战斗沿用 Event 产生 Signal、按实际察觉组成 Episodic OB 的机制。战斗改为 Episode 产生聚合 Signal：参与该战斗的 NPC 按角色 Turn 接收，未参与该战斗的 NPC 按 Round 接收。机械 Event 不逐条生成认知信号，不逐条触发候选判断、OB、JEV、Gate 或 EVA。
 
-Turn 是一个角色的单回合，可以包含移动、多次动作及期间发生的 Reaction；一次 action／attack 不等于一个 Turn。Round 是所有参战者轮流行动的一整轮。整场战斗用 `combat_id` 关联，不再强制“一场战斗只有一个 CombatEpisode”。以下数据名是逻辑职责与字段语义，不要求同名类、独立表或新的服务。
+个人回合属于单个角色，可以包含移动、多次动作及期间发生的反应。单次攻击只是个人回合内可能发生的一步。战斗轮覆盖所有参战者的一次先攻轮转。整场战斗用 `combat_id` 关联，不再强制“一场战斗只有一个 CombatEpisode”。以下数据名是逻辑职责与字段语义，不要求同名类、独立表或新的服务。
 
 | 数据 | 最小内容与语义 |
 |---|---|
@@ -1721,7 +1723,9 @@ Turn 是一个角色的单回合，可以包含移动、多次动作及期间发
 
 **探索多目标答复。** 每个候选目标由有权控制它的主体分别作答。等待和答复只保存流程元数据，机械状态、法术位与 RNG 在真正施法前不变。施法者可以确认原目标范围中的自愿子集。RE 按绑定法术重新核对人数、范围和其它目标条件，合法确认只结算一次。受支持的少目标合法路径与 D&D 2024 的逐目标自愿规则一致。[施法目标规则](https://www.dndbeyond.com/sources/dnd/br-2024/spells#Targets)
 
-**护盾术的同进程响应。** 受支持的 NPC 武器攻击确认命中后、结算伤害前，可以等待 PC 防守者决定是否使用护盾术。答复仅授权给该防守者，采用与原已确定攻击相同的 RNG 输入。答复、资源、适用的攻击结果、效果、事件及回执共同采用。暂存的命中校验信息仅服务于当前活动进程的待答复流程。战斗存档若后续支持，以角色回合开始作为恢复边界，具体存档机制另行验收。
+#### 护盾术反应的同进程响应
+
+受支持的 NPC 武器攻击确认命中后、结算伤害前，可以等待 PC 防守者决定是否使用护盾术反应（Shield Reaction）。答复仅授权给该防守者，采用与原已确定攻击相同的 RNG 输入。答复、资源、适用的攻击结果、效果、事件及回执共同采用。暂存的命中校验信息仅服务于当前活动进程的待答复流程。战斗存档若后续支持，以角色回合开始作为恢复边界，具体存档机制另行验收。
 
 ### 8.2 必须明确不支持的场景 `[OPEN]`
 
@@ -1754,7 +1758,7 @@ Turn 是一个角色的单回合，可以包含移动、多次动作及期间发
 1. RE 按绑定规则结算至实际掷骰失败且受领者可选用激励的阶段。SM 从 Effects 取得确切授予，并在当前进程暂存原动作、输入事实、已确定的骰点、适用随机状态和继续位置。原骰及同一动作中已确定的其他骰点在本次尝试内保持固定。等待在写事务外。获准答复的玩家可见暂存骰点，正式事件、回执、Outbox 和已提交状态只在结算时发布。
 2. 答复时 SM 复核选项、主体授权、授予及当前相关事实。接受时 RE 沿用原骰追加激励骰，拒绝时保留原判定。原动作在剩余目标和后果结算完毕后，通过一次共享提交采用适用支付、骰点、RNG、激励消费、最终效果或机关后果及回执。
 3. 玩家存档位于动作开始前或最终结算后。主动读档、退出或崩溃后，尚未提交的动作候选和选择一并丢弃。按已持久化状态恢复，没有半笔支付、未完成的骰点、效果或对象变化。玩家主动加载动作前的存档并重新发起是新尝试，SM 在显式读档边界为后续尝试提供新随机流，允许相同动作掷出不同结果。随机流仍由 SM 的共享设施提供，绑定求值和结果核验沿 §6.3。
-4. 同一次游玩中，提交结果未知时按 §6.4 用原命令身份对账，已提交命令沿原回执重放。主动读档开始的新尝试与提交响应丢失后的重试分别按上述边界处理。
+4. 同一次游玩中，提交结果未知时按 §6.4 用原命令身份对账，已提交命令通过命令重放返回原命令回执。主动读档开始的新尝试与提交响应丢失后的重试分别按上述边界处理。
 
 **实现状态 `[PARTIALLY IMPLEMENTED]`。** 启灯机关和妖火为有权限的当前 PC 保留一次进程内答复。灾祸术和当前 PC 的直接踩入区域机关豁免沿用该边界。受信调用方通过 `create_checkpoint` 为可恢复的单 Session 建立一致 SQLite 检查点，等待中的动作完成或丢弃后才能建立新检查点。`load_checkpoint` 先验证授权、Package 和当前 Schema，再将指定的已提交检查点加载至新数据库。新运行时采用新的共享 RNG 流，原数据库和它的持久回执保留。普通 `resume_session`／冷重开保留原 RNG。独立检定和豁免的持久答复继续沿用原入口。 [RUO-64](https://linear.app/agentictrpg/issue/RUO-64) · [RUO-70](https://linear.app/agentictrpg/issue/RUO-70) · [RUO-72](https://linear.app/agentictrpg/issue/RUO-72)
 
@@ -1773,7 +1777,7 @@ SM 已有授权任务、模式切换、Meta／回执和可靠输出的受限实�
 | 所有者 | 职责 | 边界 |
 |---|---|---|
 | NPC Cognition / Perception / 共享提交设施 | Cognition 管 Meta / Task / 模式 / Gate；Perception 管证据、Observation／Inbox 与窗口保留，Cognition 管 Gate 采用／pending／processed 与 EVA 覆盖，使用 Session 游戏时间；两者按既有协议协调完成，共享设施保证版本/幂等/事务/可靠交接 | 按 §0.3 分责，不成为持有全部状态的中心 SM；不执行 LLM 主观推理或管理物理 Context |
-| Agent Host | JEV / EVA 模型执行、Prompt / Context Builder、Interactive Context 复用/释放、Background One-shot Context、授权 OB 增量/失效通知传输、超时重试取消、Token Budget / Prompt Cache / KV Cache、Tool 传输与调用日志 | 不拥有或持久管理权威游戏状态、Meta、任务完成或行为结果；不做语义筛选 |
+| 代理宿主（Agent Host） | JEV / EVA 模型执行、Prompt / Context Builder、Interactive Context 复用/释放、Background One-shot Context、授权 OB 增量/失效通知传输、超时重试取消、Token Budget / Prompt Cache / KV Cache、Tool 传输与调用日志 | 不拥有或持久管理权威游戏状态、Meta、任务完成或行为结果；不做语义筛选 |
 | NPC LLM | 基于完整授权 Meta 与观察决定主观认知变化、对白和候选行动 | 只生成预定义 Schema 的非权威数据；不决定身份、任务资格或世界事实 |
 | Action Execution | 受限 Action Intent → 稳定 command_id / Typed Command → 负责 Handler / 必要 RE → 领域接口与共享提交 | 独立 Command Receipt；动作成功不是 EVA 完成条件 |
 
@@ -1838,7 +1842,7 @@ SM 从 Task 恢复 Session、NPC、模式、版本、Observation 与授权范围
 | Host → SM Runtime 状态 / Gate 分类反馈 | 非权威调用失败/取消/Context 状态或分类候选；SM 维护 Task 与领域结果 |
 | Action Execution → SM Typed Command（§3） | 独立稳定 command_id、受限 Actor/Intent；按 §6 提交与查询 Command Receipt |
 
-EvaluationReceipt 只是 EVA 的结构化处理反馈，可包含任务状态、Meta 提交版本、确定性验证错误及 Dialogue / Action Intent 交接信息；类型待冻结，不新增独立服务。读取/状态查询复用本地 Task 持久记录。不要求 Host 独立 ACK，也不要求独立领域 disposition 或模式写入握手。
+认知评估回执（`EvaluationReceipt`）是 EVA 的结构化处理反馈，可包含任务状态、Meta 提交版本、确定性验证错误及 Dialogue / Action Intent 交接信息；类型待冻结，不新增独立服务。读取/状态查询复用本地 Task 持久记录。不要求 Host 独立 ACK，也不要求独立领域 disposition 或模式写入握手。
 
 **固定 EVA 输入 `[DECIDED; NOT IMPLEMENTED]`：** 创建 Task 时固定 NPC 认知版本、本次 pending OB／Work 覆盖，并冻结当时整个仍在游戏时间窗口内、授权且有界的 Recent OB List（含 processed 与 pending）。Task 保存快照引用／版本及原始任务证据；同一 evaluation_id 重试读取原快照，不重读滑动后的列表。processed 仍可影响后续 Meta 推理，但不重复成为处理义务。合法提交仅完成本 Task 固定覆盖的 pending；在途新 OB 进入同一列表并经 Gate 决策，需 EVA 者交后续任务，不改旧输入或完成范围。同 NPC 只有一个有效 EVA；Interactive Context 复用须保持与 Task 冻结输入等价，旧 Token 中过期 OB 不重新获准为 Recent。恢复输入明确原始时序与到期事实，不新增独立 Pending／Historical List。
 

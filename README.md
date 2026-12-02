@@ -9,6 +9,7 @@ responsibilities, current public paths, state ownership and task-based source na
 | --- | --- |
 | 项目由哪些仓库组成，运行请求怎么走？ | [系统与接口总览](docs/SYSTEM_OVERVIEW.md) |
 | 谁持有状态、谁求值、谁提交，失败时怎么办？ | [Module Contracts](docs/MODULE_CONTRACTS.md) 的责任与执行章节 |
+| 中文术语或源码里的英文名分别指什么？ | [项目术语表](docs/TERMINOLOGY.md)，沿权威定义链接核对适用范围 |
 | MVP 包含什么，哪些玩法明确后置？ | [MVP Scope](docs/MVP_SCOPE.md) |
 | 当前代码到哪一步，怎么核实？ | [当前实现入口](docs/MODULE_CONTRACTS.md#10-当前实现入口2026-11-16) |
 | 要改跨仓接口、领域规则或项目文档？ | [按任务导航](docs/SYSTEM_OVERVIEW.md#6-按任务导航) |
